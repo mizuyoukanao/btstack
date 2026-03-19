@@ -986,12 +986,12 @@ static void hid_report_data_callback(uint16_t cid, hid_report_type_t report_type
         // 4001
         pairing_state = 12;
     }
-    if(report[9] == 72 && report[10] == 1)
+    if(report[9] == 72)// && report[10] == 1)
     {
         // 4801
         pairing_state = 13;
     }
-    if(report_id == 1 && report[9] == 48 && report[10] == 1)
+    if(report_id == 1 && report[9] == 48)// && report[10] == 1)
     {
         // 3001
         //for (int i = 0; i < report_size; ++i) {
@@ -1098,7 +1098,7 @@ static void nintendo_packet_handler(uint8_t packet_type, uint16_t channel, uint8
                     }
                     case HID_SUBEVENT_CAN_SEND_NOW:
                     {
-                        uint8_t buffer[64];
+                        uint8_t buffer[64] = {0};
                         bool isop = false;
                         //joy.timer = tim+1;
                         if (pairing_state == 0)
@@ -1223,7 +1223,7 @@ static void nintendo_packet_handler(uint8_t packet_type, uint16_t channel, uint8
                             if (pairing_state == 14)
                             {
                                 pairing_state = 0;
-                                joy.timer = tim+1;
+                                joy.timer = ++tim;
                                 paired = true;
                             }
                             else if (paired && (pairing_state == 13 || pairing_state == 15))

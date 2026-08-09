@@ -49,6 +49,10 @@ csr_set_bd_addr: ${CORE_OBJ} ${COMMON_OBJ} btstack_chipset_csr.o csr_set_bd_addr
 btkeyLib.so: ${CORE_OBJ} ${COMMON_OBJ} ${CLASSIC_OBJ} ${SDP_CLIENT} btstack_ring_buffer.o hid_device.o btstack_hid_parser.o btkeyLib.o
 	${CC} $^ ${CFLAGS} ${LDFLAGS} -shared -o $@
 
+# Switch 2 Pro Controller emulation (LE peripheral)
+switch2Lib.so: ${CORE_OBJ} ${COMMON_OBJ} ${ATT_OBJ} ${GATT_SERVER_OBJ} att_db_util.o switch2Lib.o switch2_motion.o switch2_nfc.o
+	${CC} $^ ${CFLAGS} ${LDFLAGS} -shared -o $@
+
 # use pkg-config for portaudio
 # CFLAGS  += $(shell pkg-config portaudio-2.0 --cflags) -DHAVE_PORTAUDIO
 # LDFLAGS += $(shell pkg-config portaudio-2.0 --libs)

@@ -966,7 +966,40 @@ static void usb_sco_stop(void){
 #endif
 
 // returns 0 if successful, -1 otherwise
+// Vendor/Product ID of the device that was opened, parsed from its device path
+static uint16_t usb_vendor_id;
+static uint16_t usb_product_id;
+
+// device path looks like \\?\usb#vid_0bda&pid_8771#...
+static void usb_parse_vendor_product_id(const char * device_path){
+	usb_vendor_id = 0;
+	usb_product_id = 0;
+	const char * pos = strstr(device_path, "vid_");
+	if (pos == NULL) return;
+	unsigned int vid;
+	unsigned int pid;
+	if (sscanf(pos, "vid_%04x&pid_%04x", &vid, &pid) != 2) return;
+	usb_vendor_id  = (uint16_t) vid;
+	usb_product_id = (uint16_t) pid;
+}
+
+static void hci_transport_h2_winusb_emit_usb_info(void){
+	uint8_t event[8];
+	uint16_t pos = 0;
+	event[pos++] = HCI_EVENT_TRANSPORT_USB_INFO;
+	event[pos++] = 6;
+	little_endian_store_16(event, pos, usb_vendor_id);
+	pos += 2;
+	little_endian_store_16(event, pos, usb_product_id);
+	pos += 2;
+	event[pos++] = 0;	// bus, not available on Windows
+	event[pos++] = 0;	// path len, not available on Windows
+	(*packet_handler)(HCI_EVENT_PACKET, event, pos);
+}
+
 static int usb_try_open_device(const char * device_path){
+
+	usb_parse_vendor_product_id(device_path);
 
 	// open file
 	usb_device_handle = CreateFile(device_path,
@@ -1245,9 +1278,11 @@ static int usb_open(void){
     if (r == 0){
         // opened
         usb_transport_open = 1;
+        // let the app pick a chipset driver based on the USB Vendor/Product ID
+        hci_transport_h2_winusb_emit_usb_info();
     }
 
-    return r;    
+    return r;
 }
 
 static int usb_close(void){

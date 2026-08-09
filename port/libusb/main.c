@@ -376,8 +376,16 @@ int main(int argc, const char * argv[]){
     return 0;
 }
 
+//
+// btkeyLib entry points: run/stop the BTstack run loop from a host application
+// that loaded btkeyLib.so
+//
+__attribute__((visibility("default"))) void start_gamepad(void);
+__attribute__((visibility("default"))) void shutdown_gamepad(void);
+
 void start_gamepad(void){
-    main(0, NULL);
+    static const char * args[] = { "btkeyLib", NULL };
+    main(1, args);
 }
 
 void shutdown_gamepad(void){

@@ -79,7 +79,7 @@ static uint8_t start_ringing = 0;
 static uint8_t stop_ringing = 0;
 static uint8_t call_termiated = 0;
 
-
+#ifdef DUMPVRA_STATE
 static void dump_vra_state(hfp_connection_t * connection, const char * desc){
     const char * vra_state[] = {
             "VOICE_RECOGNITION_OFF",
@@ -100,6 +100,7 @@ static void dump_vra_state(hfp_connection_t * connection, const char * desc){
            vra_state[connection->vra_engine_requested_state],
            connection->emit_vra_on_after_audio_established, connection->ok_pending);
 }
+#endif
 
 // static int supported_features_with_codec_negotiation = 438;
 static int supported_features_with_codec_negotiation =
@@ -397,14 +398,9 @@ static void simulate_test_sequence(hfp_test_item_t * test_item){
             printf("\n---> NEXT STEP expect from HF: %s\n", expected_cmd);
             while (has_more_hfp_hf_commands()){
                 char * ag_cmd = get_next_hfp_hf_command();
+                CHECK_TEXT(ag_cmd != NULL, "Missing HF command");
                 printf("HF response verify %s == %s[%d]\n", expected_cmd, ag_cmd, expected_cmd_len);
-
-                int equal_cmds = strncmp(ag_cmd, expected_cmd, expected_cmd_len) == 0;
-                if (!equal_cmds){
-                    printf("\nError: Expected:'%s', but got:'%s'\n", expected_cmd, ag_cmd);
-                    CHECK_EQUAL(equal_cmds,1);
-                    return;
-                } 
+                STRCMP_EQUAL(expected_cmd, ag_cmd);
                 printf("Verified: '%s'\n", expected_cmd);
                 i++;
                 if (i < test_item->len){

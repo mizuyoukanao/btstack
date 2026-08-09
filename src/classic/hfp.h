@@ -129,13 +129,13 @@ extern "C" {
     
 #define HFP_SUPPORTED_FEATURES "+BRSF"
 #define HFP_AVAILABLE_CODECS "+BAC"
-#define HFP_INDICATOR "+CIND"
+#define HFP_AG_INDICATOR "+CIND"
 #define HFP_ENABLE_STATUS_UPDATE_FOR_AG_INDICATORS "+CMER"
 #define HFP_ENABLE_CLIP "+CLIP"
 #define HFP_ENABLE_CALL_WAITING_NOTIFICATION "+CCWA"
 #define HFP_UPDATE_ENABLE_STATUS_FOR_INDIVIDUAL_AG_INDICATORS "+BIA" // +BIA:<enabled>,,<enabled>,,,<enabled>
 #define HFP_SUPPORT_CALL_HOLD_AND_MULTIPARTY_SERVICES "+CHLD"
-#define HFP_GENERIC_STATUS_INDICATOR "+BIND"
+#define HFP_HF_INDICATOR "+BIND"
 #define HFP_TRANSFER_AG_INDICATOR_STATUS "+CIEV" // +CIEV: <index>,<value>
 #define HFP_TRANSFER_HF_INDICATOR_STATUS "+BIEV" // +BIEC: <index>,<value>
 #define HFP_QUERY_OPERATOR_SELECTION "+COPS"     // +COPS: <mode>,0,<opearator>
@@ -191,17 +191,17 @@ typedef enum {
     HFP_CMD_RETRIEVE_AG_INDICATORS_GENERIC,
     HFP_CMD_RETRIEVE_AG_INDICATORS,
     HFP_CMD_RETRIEVE_AG_INDICATORS_STATUS, 
-    HFP_CMD_ENABLE_INDICATOR_STATUS_UPDATE,                 // 10
+    HFP_CMD_ENABLE_AG_INDICATOR_STATUS_UPDATE,                 // 10
     HFP_CMD_ENABLE_INDIVIDUAL_AG_INDICATOR_STATUS_UPDATE,
     HFP_CMD_SUPPORT_CALL_HOLD_AND_MULTIPARTY_SERVICES,
     HFP_CMD_ENABLE_CLIP,
     HFP_CMD_AG_SENT_CLIP_INFORMATION,
     HFP_CMD_ENABLE_CALL_WAITING_NOTIFICATION,               // 15
     HFP_CMD_AG_SENT_CALL_WAITING_NOTIFICATION_UPDATE,
-    HFP_CMD_LIST_GENERIC_STATUS_INDICATORS,
-    HFP_CMD_RETRIEVE_GENERIC_STATUS_INDICATORS,
-    HFP_CMD_RETRIEVE_GENERIC_STATUS_INDICATORS_STATE,
-    HFP_CMD_SET_GENERIC_STATUS_INDICATOR_STATUS,            // 20
+    HFP_CMD_LIST_HF_INDICATORS,
+    HFP_CMD_RETRIEVE_HF_INDICATORS,
+    HFP_CMD_RETRIEVE_HF_INDICATORS_STATE,
+    HFP_CMD_SET_HF_INDICATOR_ENABLED_STATUS,            // 20
     HFP_CMD_TRANSFER_AG_INDICATOR_STATUS,
     HFP_CMD_QUERY_OPERATOR_SELECTION_NAME,
     HFP_CMD_QUERY_OPERATOR_SELECTION_NAME_FORMAT,
@@ -376,26 +376,26 @@ typedef enum {
     HFP_NOTIFY_ON_CODECS,
     HFP_W4_NOTIFY_ON_CODECS,
     
-    HFP_RETRIEVE_INDICATORS, 
-    HFP_W4_RETRIEVE_INDICATORS,        // 10
+    HFP_RETRIEVE_AG_INDICATORS,
+    HFP_W4_RETRIEVE_AG_INDICATORS,        // 10
     
-    HFP_RETRIEVE_INDICATORS_STATUS, 
-    HFP_W4_RETRIEVE_INDICATORS_STATUS,
+    HFP_RETRIEVE_AG_INDICATORS_STATUS,
+    HFP_W4_RETRIEVE_AG_INDICATORS_STATUS,
     
-    HFP_ENABLE_INDICATORS_STATUS_UPDATE,
-    HFP_W4_ENABLE_INDICATORS_STATUS_UPDATE,
+    HFP_ENABLE_AG_INDICATORS_STATUS_UPDATE,
+    HFP_W4_ENABLE_AG_INDICATORS_STATUS_UPDATE,
     
     HFP_RETRIEVE_CAN_HOLD_CALL,        // 15
     HFP_W4_RETRIEVE_CAN_HOLD_CALL, 
     
-    HFP_LIST_GENERIC_STATUS_INDICATORS,
-    HFP_W4_LIST_GENERIC_STATUS_INDICATORS,
+    HFP_LIST_HF_INDICATORS,
+    HFP_W4_LIST_HF_INDICATORS,
     
-    HFP_RETRIEVE_GENERIC_STATUS_INDICATORS,
-    HFP_W4_RETRIEVE_GENERIC_STATUS_INDICATORS,  //20
+    HFP_RETRIEVE_HF_INDICATORS,
+    HFP_W4_RETRIEVE_HF_INDICATORS,  //20
     
-    HFP_RETRIEVE_INITITAL_STATE_GENERIC_STATUS_INDICATORS, 
-    HFP_W4_RETRIEVE_INITITAL_STATE_GENERIC_STATUS_INDICATORS,
+    HFP_RETRIEVE_INITIAL_STATE_HF_INDICATORS,
+    HFP_W4_RETRIEVE_INITIAL_STATE_HF_INDICATORS,
     
     HFP_SERVICE_LEVEL_CONNECTION_ESTABLISHED,  //23
     
@@ -535,6 +535,11 @@ typedef struct{
     uint8_t state; // enabled
 } hfp_generic_status_indicator_t;
 
+typedef struct {
+    bool supported;
+    bool enabled;
+} hfp_hf_indicator_state_in_ag_t;
+
 typedef struct{
     uint8_t index;
     char name[HFP_MAX_INDICATOR_DESC_SIZE];
@@ -608,7 +613,7 @@ typedef struct hfp_connection {
     // HF indicators supported by AG, only used by HF.
     // Retrieved during SLC establishment on AT+BIND query as +BIND response
     uint32_t hf_indicators_supported_by_ag_update_bitmap;
-    hfp_generic_status_indicator_t hf_indicators_supported_by_ag[HFP_MAX_NUM_INDICATORS];
+    hfp_hf_indicator_state_in_ag_t hf_indicators_supported_by_ag[HFP_MAX_NUM_INDICATORS];
 
     hfp_network_opearator_t network_operator;
     
@@ -842,11 +847,6 @@ void hfp_set_hf_callback(btstack_packet_handler_t callback);
 void hfp_set_hf_rfcomm_packet_handler(btstack_packet_handler_t handler);
 void hfp_set_hf_indicators(uint8_t indicators_nr, const uint16_t* indicators);
 
-void hfp_set_hf_sco_established(void (*callback)(hfp_connection_t * hfp_connection));
-void hfp_set_hf_sco_released(void (*callback)(hfp_connection_t * hfp_connection));
-void hfp_set_ag_sco_established(void (*callback)(hfp_connection_t * hfp_connection));
-void hfp_set_ag_sco_released(void (*callback)(hfp_connection_t * hfp_connection));
-
 void hfp_init(void);
 void hfp_deinit(void);
 
@@ -854,34 +854,12 @@ void hfp_register_custom_ag_command(hfp_custom_at_command_t * at_command);
 void hfp_register_custom_hf_command(hfp_custom_at_command_t * at_command);
 
 void hfp_create_sdp_record(uint8_t * service, uint32_t service_record_handle, uint16_t service_uuid, int rfcomm_channel_nr, const char * name);
-void hfp_handle_hci_event(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size, hfp_role_t local_role);
+void hfp_handle_hci_event(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size);
 void hfp_handle_rfcomm_event(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size, hfp_role_t local_role);
-void hfp_emit_event(hfp_connection_t * hfp_connection, uint8_t event_subtype, uint8_t value);
-void hfp_emit_simple_event(hfp_connection_t * hfp_connection, uint8_t event_subtype);
-void hfp_emit_string_event(hfp_connection_t * hfp_connection, uint8_t event_subtype, const char * value);
-void hfp_emit_slc_connection_event(hfp_role_t local_role, uint8_t status, hci_con_handle_t con_handle, bd_addr_t addr);
-
-/**
- * @brief Emit HFP_SUBEVENT_VOICE_RECOGNITION_ENABLED event
- * @param hfp_connection
- * @param status ERROR_CODE_SUCCESS if successful, otherwise ERROR_CODE_COMMAND_DISALLOWED
- * @param evra_supported
- */
-void hfp_emit_voice_recognition_enabled(hfp_connection_t * hfp_connection, uint8_t status, uint8_t evra_supported);
-
-/**
- * @brief Emit HFP_SUBEVENT_VOICE_RECOGNITION_DISABLED event
- * @param hfp_connection
- * @param status ERROR_CODE_SUCCESS if successful, otherwise ERROR_CODE_COMMAND_DISALLOWED
- */
-void hfp_emit_voice_recognition_disabled(hfp_connection_t * hfp_connection, uint8_t status);
-
-void hfp_emit_enhanced_voice_recognition_activated(hfp_connection_t * hfp_connection, uint8_t status);
-void hfp_emit_enhanced_voice_recognition_state_event(hfp_connection_t * hfp_connection, uint8_t status);
 
 hfp_connection_t * get_hfp_connection_context_for_rfcomm_cid(uint16_t cid);
 hfp_connection_t * get_hfp_connection_context_for_bd_addr(bd_addr_t bd_addr, hfp_role_t hfp_role);
-hfp_connection_t * get_hfp_connection_context_for_sco_handle(uint16_t handle, hfp_role_t hfp_role);
+hfp_connection_t * get_hfp_connection_context_for_sco_handle(uint16_t handle);
 hfp_connection_t * get_hfp_connection_context_for_acl_handle(uint16_t handle, hfp_role_t hfp_role);
 
 btstack_linked_list_t * hfp_get_connections(void);
@@ -934,6 +912,12 @@ const char * hfp_enhanced_call_dir2str(uint16_t index);
 const char * hfp_enhanced_call_status2str(uint16_t index);
 const char * hfp_enhanced_call_mode2str(uint16_t index);
 const char * hfp_enhanced_call_mpty2str(uint16_t index);
+
+bool hfp_hci_command_ready(hfp_connection_t * hfp_connection);
+void hfp_hci_command_send(hfp_connection_t * hfp_connection);
+
+void hfp_set_hf_hci_command_pending(void);
+void hfp_set_ag_hci_command_pending(void);
 
 /**
  * @brief Prepare for immediate SCO connection.

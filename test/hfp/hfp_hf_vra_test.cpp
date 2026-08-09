@@ -69,8 +69,6 @@
 
 const uint8_t    rfcomm_channel_nr = 1;
 
-static bd_addr_t device_addr = {0xD8,0xBb,0x2C,0xDf,0xF1,0x08};
-
 static uint8_t codecs[2] = {1,2};
 static uint16_t indicators[1] = {0x01};
 
@@ -96,32 +94,25 @@ static int supported_features_with_codec_negotiation =
         (1<<HFP_HFSF_EC_NR_FUNCTION) |
         (1<<HFP_HFSF_REMOTE_VOLUME_CONTROL);
 
-static uint16_t acl_handle = -1;
-
 static char * get_next_hfp_hf_command(void){
     return get_next_hfp_command(0,2);
 }
 
-static int has_more_hfp_hf_commands(void){
-    return has_more_hfp_commands(0,2);
-}
-
+#ifdef ENABLE_PRINT_HF_COMMANDS
 static void print_hf_commands(void){
     while (has_more_hfp_hf_commands()){
         printf("HFP HF Command: %s\n", get_next_hfp_hf_command());
     }
 }
+#endif
 
-
-static bool check_equal_hf_commands(const char * cmd, uint16_t value){
+static void check_equal_hf_commands(const char * cmd, uint16_t value){
     char * actual_command = get_next_hfp_hf_command();
     char buffer[40];
-    uint16_t len = btstack_snprintf_assert_complete(buffer, sizeof(buffer), "AT+BVRA=%d", value);
-    bool status_succeeded = memcmp(actual_command, buffer, len) == 0u;
-    if (!status_succeeded){
-        printf("ERROR: actual HFP HF Command: \'%s\', expected \'%s\' \n", actual_command, buffer);
-    }
-    return status_succeeded;
+    uint16_t len = btstack_snprintf_assert_complete(buffer, sizeof(buffer), "AT%s=%d", cmd, value);
+    CHECK_TEXT(len != 0, "Failed to format expected HFP HF command");
+    CHECK_TEXT(actual_command != NULL, "Missing HFP HF command");
+    STRCMP_EQUAL(buffer, actual_command);
 }
 
 
@@ -262,8 +253,7 @@ TEST(HFP_HF_VRA, HFP_VRA_OFF_hg_activate_with_ok_in_and_SCO_not_established){
     // W4_ACTIVE --> W4_ACTIVE: ready2send [ok_pending == 0]
     // ok_pending = 1, send activate command, start timer
     test_hfp_hf_vra_state_machine(hfp_connection, HFP_HF_VRA_EVENT_CAN_SEND_NOW);
-    bool status = check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
-    CHECK_EQUAL(true, status);
+    check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
     CHECK_EQUAL(HFP_VRA_W4_ACTIVE, hfp_connection->vra_engine_current_state);
     CHECK_EQUAL(1u, hfp_connection->ok_pending);
 
@@ -290,8 +280,7 @@ TEST(HFP_HF_VRA, HFP_VRA_OFF_hg_activate_with_ok_and_sco_established){
     // W4_ACTIVE --> W4_ACTIVE: ready2send [ok_pending == 0]
     // ok_pending = 1, send activate command, start timer
     test_hfp_hf_vra_state_machine(hfp_connection, HFP_HF_VRA_EVENT_CAN_SEND_NOW);
-    bool status = check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
-    CHECK_EQUAL(true, status);
+    check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
     CHECK_EQUAL(HFP_VRA_W4_ACTIVE, hfp_connection->vra_engine_current_state);
     CHECK_EQUAL(1u, hfp_connection->ok_pending);
 
@@ -319,8 +308,7 @@ TEST(HFP_HF_VRA, HFP_VRA_OFF_hg_activate_with_error){
     // W4_ACTIVE --> W4_ACTIVE: ready2send [ok_pending == 0]
     // ok_pending = 1, send activate command, start timer
     test_hfp_hf_vra_state_machine(hfp_connection, HFP_HF_VRA_EVENT_CAN_SEND_NOW);
-    bool status = check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
-    CHECK_EQUAL(true, status);
+    check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
     CHECK_EQUAL(HFP_VRA_W4_ACTIVE, hfp_connection->vra_engine_current_state);
     CHECK_EQUAL(1u, hfp_connection->ok_pending);
 
@@ -347,8 +335,7 @@ TEST(HFP_HF_VRA, HFP_VRA_OFF_hg_activate_with_timeout){
     // W4_ACTIVE --> W4_ACTIVE: ready2send [ok_pending == 0]
     // ok_pending = 1, send activate command, start timer
     test_hfp_hf_vra_state_machine(hfp_connection, HFP_HF_VRA_EVENT_CAN_SEND_NOW);
-    bool status = check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
-    CHECK_EQUAL(true, status);
+    check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
     CHECK_EQUAL(HFP_VRA_W4_ACTIVE, hfp_connection->vra_engine_current_state);
     CHECK_EQUAL(1u, hfp_connection->ok_pending);
 
@@ -376,8 +363,7 @@ TEST(HFP_HF_VRA, HFP_VRA_W4_ACTIVE_overlapping_hf_and_ag_cmds_and_sco_not_establ
     // W4_ACTIVE --> W4_ACTIVE: ready2send [ok_pending == 0]
     // ok_pending = 1, send activate command, start timer
     test_hfp_hf_vra_state_machine(hfp_connection, HFP_HF_VRA_EVENT_CAN_SEND_NOW);
-    bool status = check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
-    CHECK_EQUAL(true, status);
+    check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
     CHECK_EQUAL(HFP_VRA_W4_ACTIVE, hfp_connection->vra_engine_current_state);
     CHECK_EQUAL(HFP_VRA_ACTIVE, hfp_connection->vra_engine_requested_state);
     CHECK_EQUAL(1u, hfp_connection->ok_pending);
@@ -540,8 +526,7 @@ TEST(HFP_HF_VRA, HFP_VRA_W4_ACTIVE_ready2send){
     // ok_pending = 1, send activate command, start timer
     setup_vra_can_send_now(HFP_VRA_W4_ACTIVE, HFP_VRA_ACTIVE);
     test_hfp_hf_vra_state_machine(hfp_connection, HFP_HF_VRA_EVENT_CAN_SEND_NOW);
-    bool status = check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
-    CHECK_EQUAL(true, status);
+    check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
     CHECK_EQUAL(HFP_VRA_W4_ACTIVE, hfp_connection->vra_engine_current_state);
     CHECK_EQUAL(1u, hfp_connection->ok_pending);
 }
@@ -563,8 +548,7 @@ TEST(HFP_HF_VRA, HFP_VRA_W4_OFF_ready2send){
     // ok_pending = 1, send activate command, start timer
     setup_vra_can_send_now(HFP_VRA_W4_OFF, HFP_VRA_OFF);
     test_hfp_hf_vra_state_machine(hfp_connection, HFP_HF_VRA_EVENT_CAN_SEND_NOW);
-    bool status = check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 0);
-    CHECK_EQUAL(true, status);
+    check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 0);
     CHECK_EQUAL(HFP_VRA_W4_OFF, hfp_connection->vra_engine_current_state);
     CHECK_EQUAL(1u, hfp_connection->ok_pending);
 }
@@ -626,8 +610,7 @@ TEST(HFP_HF_VRA, SCO_ESTABLISHED__HF_ACTIVATE__AG_DEACTIVATE__HF_ACTIVATE){
     CHECK_EQUAL(0, last_received_event);
 
     test_hfp_hf_vra_state_machine(hfp_connection, HFP_HF_VRA_EVENT_RECEIVED_OK);
-    bool status = check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
-    CHECK_EQUAL(true, status);
+    check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
     CHECK_EQUAL(HFP_VRA_ACTIVE, hfp_connection->vra_engine_current_state);
     CHECK_EQUAL(HFP_VRA_IDLE, hfp_connection->vra_engine_requested_state);
     CHECK_EQUAL(0u, hfp_connection->ok_pending);
@@ -649,8 +632,7 @@ TEST(HFP_HF_VRA, SCO_ESTABLISHED__HF_ACTIVATE__AG_DEACTIVATE__HF_ACTIVATE){
     CHECK_EQUAL(HFP_VRA_ACTIVE, hfp_connection->vra_engine_requested_state);
 
     test_hfp_hf_vra_state_machine(hfp_connection, HFP_HF_VRA_EVENT_RECEIVED_OK);
-    status = check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
-    CHECK_EQUAL(true, status);
+    check_equal_hf_commands(HFP_VOICE_RECOGNITION_STATUS, 1);
     CHECK_EQUAL(HFP_VRA_ACTIVE, hfp_connection->vra_engine_current_state);
     CHECK_EQUAL(HFP_VRA_IDLE, hfp_connection->vra_engine_requested_state);
     CHECK_EQUAL(HFP_SUBEVENT_VOICE_RECOGNITION_ACTIVATED, last_received_event);

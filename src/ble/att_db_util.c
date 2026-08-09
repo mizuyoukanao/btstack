@@ -76,6 +76,11 @@ void att_db_util_init(void){
     if (att_db == NULL){
         att_db = (uint8_t*) malloc((size_t)ATT_DB_BUFFER_INCREMENT);
         att_db_max_size = (uint16_t)ATT_DB_BUFFER_INCREMENT;
+    	btstack_assert(att_db != NULL);
+    	// the btstack_assert isn't sufficient for cppcheck, so we explicitly abort here
+    	if (att_db == NULL) {    // LCOV_EXCL_LINE
+			abort();			 // LCOV_EXCL_LINE
+    	}                        // LCOV_EXCL_LINE
     }
 #else
 	att_db = att_db_storage;
@@ -240,7 +245,11 @@ uint16_t att_db_util_add_included_service_uuid16(uint16_t start_group_handle, ui
 static void att_db_util_add_client_characteristic_configuration(uint16_t flags){
 	uint8_t buffer[2];
 	// drop permission for read (0xc00), keep write permissions (0x0091)
-	uint16_t flags_to_store = (flags & 0x1f391u) | ATT_PROPERTY_READ | ATT_PROPERTY_WRITE | ATT_PROPERTY_DYNAMIC;
+	uint16_t flags_to_store = (flags & 0x1f391u) |
+		ATT_PROPERTY_READ |
+		ATT_PROPERTY_WRITE |
+		ATT_PROPERTY_WRITE_WITHOUT_RESPONSE |
+		ATT_PROPERTY_DYNAMIC;
 	little_endian_store_16(buffer, 0, 0); 
 	att_db_util_add_attribute_uuid16(GATT_CLIENT_CHARACTERISTICS_CONFIGURATION, flags_to_store, buffer, 2);
 }

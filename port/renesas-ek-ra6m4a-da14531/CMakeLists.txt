@@ -104,7 +104,7 @@ include_directories(
 )
 
 # to generate .h from .gatt files
-find_package (Python REQUIRED COMPONENTS Interpreter)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 include_directories(${CMAKE_CURRENT_BINARY_DIR})
 
 file(GLOB SOURCES_SRC        "${BTSTACK_ROOT}/src/*.c")
@@ -150,7 +150,7 @@ function(create_target EXAMPLE EXAMPLE_PATH GATT_PATH)
         add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${EXAMPLE}.h
     DEPENDS ${GATT_PATH}
-    COMMAND ${Python_EXECUTABLE}
+    COMMAND ${Python3_EXECUTABLE}
     ARGS ${BTSTACK_ROOT}/tool/compile_gatt.py ${GATT_PATH} ${CMAKE_CURRENT_BINARY_DIR}/${EXAMPLE}.h
   )
         list(APPEND SOURCES_EXAMPLE ${CMAKE_CURRENT_BINARY_DIR}/${EXAMPLE}.h)

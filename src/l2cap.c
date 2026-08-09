@@ -692,6 +692,7 @@ uint8_t l2cap_ertm_create_channel(btstack_packet_handler_t packet_handler, bd_ad
     if (!channel) {
         return BTSTACK_MEMORY_ALLOC_FAILED;
     }
+    channel->state = L2CAP_STATE_WILL_SEND_CREATE_CONNECTION;
 
     // configure ERTM
     l2cap_ertm_configure_channel(channel, ertm_config, buffer, size);
@@ -884,12 +885,15 @@ static void l2cap_ertm_handle_in_sequence_sdu(l2cap_channel_t * l2cap_channel, l
             l2cap_dispatch_to_channel(l2cap_channel, L2CAP_DATA_PACKET, (uint8_t*) payload, size);
             break;
         case L2CAP_SEGMENTATION_AND_REASSEMBLY_START_OF_L2CAP_SDU:
+            if (size < 2) break;
             // read SDU len
             reassembly_sdu_length = little_endian_read_16(payload, 0);
             payload += 2;
             size    -= 2;
             // assert reassembled size <= our mtu
             if (reassembly_sdu_length > l2cap_channel->local_mtu) break;
+            // assert segment <= reassembled size
+            if (size > reassembly_sdu_length) break;
             // store start segment
             l2cap_channel->reassembly_sdu_length = reassembly_sdu_length;
             (void)memcpy(&l2cap_channel->reassembly_buffer[0], payload, size);
@@ -1753,9 +1757,10 @@ static bool l2cap_run_for_classic_channel(l2cap_channel_t * channel){
                 }
                 if (channel->state_var & L2CAP_CHANNEL_STATE_VAR_SEND_CONF_RSP_INVALID){
                     channelStateVarClearFlag(channel, L2CAP_CHANNEL_STATE_VAR_SENT_CONF_RSP);
+                    // unknown options are expaneded to { option-a, 0, option-b, .. option-n, 0 } by l2cap_create_signaling_packet
                     l2cap_send_classic_signaling_packet(channel->con_handle, CONFIGURE_RESPONSE, channel->remote_sig_id,
                                                         channel->remote_cid, flags, L2CAP_CONF_RESULT_UNKNOWN_OPTIONS,
-                                                        channel->unknown_options_count * 2, channel->unknown_options_list);
+                                                        channel->unknown_options_count, channel->unknown_options_list);
 #ifdef ENABLE_L2CAP_ENHANCED_RETRANSMISSION_MODE
                 } else if (channel->state_var & L2CAP_CHANNEL_STATE_VAR_SEND_CONF_RSP_REJECTED){
                     channelStateVarClearFlag(channel, L2CAP_CHANNEL_STATE_VAR_SEND_CONF_RSP_REJECTED);
@@ -2439,7 +2444,8 @@ static void l2cap_ready_to_connect(l2cap_channel_t * channel){
 
 static void l2cap_handle_connection_complete(hci_con_handle_t con_handle, l2cap_channel_t * channel){
     if ((channel->state == L2CAP_STATE_WAIT_CONNECTION_COMPLETE) || (channel->state == L2CAP_STATE_WILL_SEND_CREATE_CONNECTION)) {
-        log_info("connection complete con_handle %04x - for channel %p cid 0x%04x", (int) con_handle, channel, channel->local_cid);
+        log_info("connection complete con_handle %04x - for channel %p cid 0x%04x",
+            (int) con_handle, (void *) channel, channel->local_cid);
         channel->con_handle = con_handle;
         // query remote features if pairing is required
         if (channel->required_security_level > LEVEL_0){
@@ -2454,7 +2460,7 @@ static void l2cap_handle_connection_complete(hci_con_handle_t con_handle, l2cap_
 static void l2cap_handle_remote_supported_features_received(l2cap_channel_t * channel){
     if (channel->state != L2CAP_STATE_WAIT_REMOTE_SUPPORTED_FEATURES) return;
 
-    bool security_required = channel->required_security_level > LEVEL_0;
+    bool security_sufficient = gap_security_level(channel->con_handle) >= channel->required_security_level;
 
     if ((channel->state_var & L2CAP_CHANNEL_STATE_VAR_INCOMING) != 0){
 
@@ -2480,7 +2486,7 @@ static void l2cap_handle_remote_supported_features_received(l2cap_channel_t * ch
 
         // incoming: assert security requirements
         channel->state = L2CAP_STATE_WAIT_INCOMING_SECURITY_LEVEL_UPDATE;
-        if (channel->required_security_level <= gap_security_level(channel->con_handle)){
+        if (security_sufficient){
             l2cap_handle_security_level_incoming_sufficient(channel);
         } else {
             // send connection pending if not already done
@@ -2490,13 +2496,13 @@ static void l2cap_handle_remote_supported_features_received(l2cap_channel_t * ch
             gap_request_security_level(channel->con_handle, channel->required_security_level);
         }
     } else {
-        // outgoing: we have been waiting for remote supported features
-        if (security_required){
-            // request security level
+        // outgoing: we might have been waiting for remote supported features or authentication
+        if (security_sufficient) {
+            l2cap_ready_to_connect(channel);
+        } else {
+            // request higher security
             channel->state = L2CAP_STATE_WAIT_OUTGOING_SECURITY_LEVEL_UPDATE;
             gap_request_security_level(channel->con_handle, channel->required_security_level);
-        } else {
-            l2cap_ready_to_connect(channel);
         }
     }
 }
@@ -2526,7 +2532,7 @@ static l2cap_channel_t * l2cap_create_channel_entry(btstack_packet_handler_t pac
     channel->con_handle = HCI_CON_HANDLE_INVALID;
 
     // set initial state
-    channel->state = L2CAP_STATE_WILL_SEND_CREATE_CONNECTION;
+    channel->state = L2CAP_STATE_CLOSED;
     channel->state_var = L2CAP_CHANNEL_STATE_VAR_NONE;
     channel->remote_sig_id = L2CAP_SIG_ID_INVALID;
     channel->local_sig_id = L2CAP_SIG_ID_INVALID;
@@ -2572,6 +2578,7 @@ uint8_t l2cap_create_channel(btstack_packet_handler_t channel_packet_handler, bd
     if (!channel) {
         return BTSTACK_MEMORY_ALLOC_FAILED;
     }
+    channel->state = L2CAP_STATE_WILL_SEND_CREATE_CONNECTION;
 
 #ifdef ENABLE_L2CAP_ENHANCED_RETRANSMISSION_MODE
     channel->mode = L2CAP_CHANNEL_MODE_BASIC;
@@ -2910,7 +2917,7 @@ static void l2cap_handle_features_complete(hci_con_handle_t handle){
         l2cap_channel_t * channel = (l2cap_channel_t *) btstack_linked_list_iterator_next(&it);
         if (!l2cap_is_dynamic_channel_type(channel->channel_type)) continue;
         if (channel->con_handle != handle) continue;
-        log_info("remote supported features, channel %p, cid %04x - state %u", channel, channel->local_cid, channel->state);
+        log_info("remote supported features, channel %p, cid %04x - state %u", (void *) channel, channel->local_cid, channel->state);
         l2cap_handle_remote_supported_features_received(channel);
     }
 }
@@ -2920,7 +2927,22 @@ static void l2cap_handle_security_level_incoming_sufficient(l2cap_channel_t * ch
     l2cap_emit_incoming_connection(channel);
 }
 
-static void l2cap_handle_security_level(hci_con_handle_t handle, gap_security_level_t actual_level){
+struct channel_and_security_level {
+    hci_con_handle_t handle;
+    gap_security_level_t security_level;
+};
+
+static bool l2cap_outgoing_channel_with_insufficient_security(const btstack_linked_item_t * item, void * context) {
+    struct channel_and_security_level * info = (struct channel_and_security_level *) context;
+    hci_con_handle_t con_handle = info->handle;
+    l2cap_channel_t *channel = (l2cap_channel_t *) item;
+    if (!l2cap_is_dynamic_channel_type(channel->channel_type)) return false;
+    if (channel->con_handle != con_handle) return false;
+    if (channel->state != L2CAP_STATE_WAIT_OUTGOING_SECURITY_LEVEL_UPDATE) return false;
+    return channel->required_security_level > info->security_level;
+}
+
+static void l2cap_handle_security_level(hci_con_handle_t handle, gap_security_level_t actual_level, uint8_t status){
     log_info("security level update for handle 0x%04x", handle);
 
     // trigger l2cap information requests
@@ -2932,63 +2954,68 @@ static void l2cap_handle_security_level(hci_con_handle_t handle, gap_security_le
         }
     }
 
-    bool done = false;
-    while (!done){
-        done = true;
-        btstack_linked_list_iterator_t it;
-        btstack_linked_list_iterator_init(&it, &l2cap_channels);
-        while (btstack_linked_list_iterator_has_next(&it)){
-            l2cap_channel_t * channel = (l2cap_channel_t *) btstack_linked_list_iterator_next(&it);
-            if (!l2cap_is_dynamic_channel_type(channel->channel_type)) continue;
-            if (channel->con_handle != handle) continue;
-
-            gap_security_level_t required_level = channel->required_security_level;
-
-            log_info("channel %p, cid %04x - state %u: actual %u >= required %u?", channel, channel->local_cid, channel->state, actual_level, required_level);
-
-            switch (channel->state){
-                case L2CAP_STATE_WAIT_INCOMING_SECURITY_LEVEL_UPDATE:
-                    if (actual_level >= required_level){
-                        l2cap_handle_security_level_incoming_sufficient(channel);
-                    } else {
-                        channel->reason = L2CAP_CONNECTION_RESULT_SECURITY_BLOCK;
-                        channel->state = L2CAP_STATE_WILL_SEND_CONNECTION_RESPONSE_DECLINE;
-                    }
-                    break;
-
-                case L2CAP_STATE_WAIT_OUTGOING_SECURITY_LEVEL_UPDATE:
-                    if (actual_level >= required_level){
-                        l2cap_ready_to_connect(channel);
-                    } else {
-                        // security level insufficient, report error and free channel
-                        l2cap_handle_channel_open_failed(channel, L2CAP_CONNECTION_RESPONSE_RESULT_REFUSED_SECURITY);
-                        btstack_linked_list_remove(&l2cap_channels, (btstack_linked_item_t  *) channel);
-                        l2cap_free_channel_entry(channel);
-                    }
-                    break;
-
-                default:
-                    break;
-            }
+    // handle channels with pending security - no channels will be finalized yet
+    btstack_linked_list_iterator_t it;
+    btstack_linked_list_iterator_init(&it, &l2cap_channels);
+    while (btstack_linked_list_iterator_has_next(&it)) {
+        l2cap_channel_t * channel = (l2cap_channel_t *) btstack_linked_list_iterator_next(&it);
+        if (!l2cap_is_dynamic_channel_type(channel->channel_type)) continue;
+        if (channel->con_handle != handle) continue;
+        gap_security_level_t required_level = channel->required_security_level;
+        log_info("channel %p, cid %04x - state %u: actual %u >= required %u?",
+            (void *) channel, channel->local_cid, channel->state, actual_level, required_level);
+        switch (channel->state){
+            case L2CAP_STATE_WAIT_INCOMING_SECURITY_LEVEL_UPDATE:
+                if (actual_level >= required_level){
+                    l2cap_handle_security_level_incoming_sufficient(channel);
+                } else {
+                    channel->reason = L2CAP_CONNECTION_RESULT_SECURITY_BLOCK;
+                    channel->state = L2CAP_STATE_WILL_SEND_CONNECTION_RESPONSE_DECLINE;
+                }
+                break;
+            case L2CAP_STATE_WAIT_OUTGOING_SECURITY_LEVEL_UPDATE:
+                if (actual_level >= required_level){
+                    l2cap_ready_to_connect(channel);
+                }
+                break;
+            default:
+                break;
         }
+    }
+
+    // handle insufficient security for outgoing channels that need to finalized
+    btstack_linked_list_t failed_channels = NULL;
+    struct channel_and_security_level context = { handle, actual_level};
+    btstack_linked_list_filter(&l2cap_channels, &failed_channels, l2cap_outgoing_channel_with_insufficient_security, &context);
+    btstack_linked_list_iterator_init(&it, &failed_channels);
+    while (btstack_linked_list_iterator_has_next(&it)) {
+        l2cap_channel_t * channel = (l2cap_channel_t *) btstack_linked_list_iterator_next(&it);
+        // security level insufficient, report error and free channel
+        uint8_t l2cap_status = status == ERROR_CODE_PIN_OR_KEY_MISSING ?
+            L2CAP_CONNECTION_PIN_OR_LINK_KEY_MISSING : L2CAP_CONNECTION_RESPONSE_RESULT_REFUSED_SECURITY;
+        // remove item via iterator as finalize will free its memory
+        btstack_linked_list_iterator_remove(&it);
+        l2cap_handle_channel_open_failed(channel, l2cap_status);
+        l2cap_free_channel_entry(channel);
     }
 }
 #endif
 
 #ifdef L2CAP_USES_CHANNELS
+static bool l2cap_channel_matches_con_handle(const btstack_linked_item_t * item, void * context) {
+    hci_con_handle_t con_handle = (hci_con_handle_t)(uintptr_t) context;
+    l2cap_channel_t *channel = (l2cap_channel_t *) item;
+    if (!l2cap_is_dynamic_channel_type(channel->channel_type)) return false;
+    return channel->con_handle == con_handle;
+}
 static void l2cap_handle_disconnection_complete(hci_con_handle_t handle){
     // collect channels to close
     btstack_linked_list_t channels_to_close = NULL;
-    btstack_linked_list_iterator_t it;
-    btstack_linked_list_iterator_init(&it, &l2cap_channels);
-    while (btstack_linked_list_iterator_has_next(&it)) {
-        l2cap_channel_t *channel = (l2cap_channel_t *) btstack_linked_list_iterator_next(&it);
-        if (!l2cap_is_dynamic_channel_type(channel->channel_type)) continue;
-        if (channel->con_handle != handle) continue;
-        btstack_linked_list_iterator_remove(&it);
-        btstack_linked_list_add(&channels_to_close, (btstack_linked_item_t *) channel);
-    }
+    btstack_linked_list_filter(&l2cap_channels, &channels_to_close,
+        l2cap_channel_matches_con_handle, (void *)(uintptr_t) handle);
+
     // send l2cap open failed or closed events for all channels on this handle and free them
+    btstack_linked_list_iterator_t it;
     btstack_linked_list_iterator_init(&it, &channels_to_close);
     while (btstack_linked_list_iterator_has_next(&it)) {
         l2cap_channel_t *channel = (l2cap_channel_t *) btstack_linked_list_iterator_next(&it);
@@ -3043,6 +3070,7 @@ static void l2cap_hci_event_handler(uint8_t packet_type, uint16_t cid, uint8_t *
 #ifdef ENABLE_CLASSIC
     bd_addr_t address;
     gap_security_level_t security_level;
+    uint8_t status;
 #endif
 #ifdef L2CAP_USES_CHANNELS
     hci_con_handle_t handle;
@@ -3068,8 +3096,8 @@ static void l2cap_hci_event_handler(uint8_t packet_type, uint16_t cid, uint8_t *
                 (void)memcpy(address, l2cap_outgoing_classic_addr, 6);
                 memset(l2cap_outgoing_classic_addr, 0, 6);
                 // error => outgoing connection failed
-                uint8_t status = hci_event_command_status_get_status(packet);
-                if (status){
+                status = hci_event_command_status_get_status(packet);
+                if (status != ERROR_CODE_SUCCESS){
                     l2cap_handle_connection_failed_for_addr(address, status);
                 }
             }
@@ -3080,22 +3108,24 @@ static void l2cap_hci_event_handler(uint8_t packet_type, uint16_t cid, uint8_t *
 #ifdef ENABLE_CLASSIC
         // handle connection complete events
         case HCI_EVENT_CONNECTION_COMPLETE:
-            reverse_bd_addr(&packet[5], address);
-            if (packet[2] == 0){
-                handle = little_endian_read_16(packet, 3);
+            hci_event_connection_complete_get_bd_addr(packet, address);
+            status = hci_event_connection_complete_get_status(packet);
+            if (status == ERROR_CODE_SUCCESS){
+                handle = hci_event_connection_complete_get_connection_handle(packet);
                 l2cap_handle_connection_success_for_addr(address, handle);
             } else {
-                l2cap_handle_connection_failed_for_addr(address, packet[2]);
+                l2cap_handle_connection_failed_for_addr(address, status);
             }
             break;
 
         // handle successful create connection cancel command
         case HCI_EVENT_COMMAND_COMPLETE:
             if (hci_event_command_complete_get_command_opcode(packet) == HCI_OPCODE_HCI_CREATE_CONNECTION_CANCEL) {
-                if (packet[5] == 0){
-                    reverse_bd_addr(&packet[6], address);
+                const uint8_t * return_parameter = hci_event_command_complete_get_return_parameters(packet);
+                if (return_parameter[0] == 0){
+                    reverse_bd_addr(&return_parameter[1], address);
                     // CONNECTION TERMINATED BY LOCAL HOST (0X16)
-                    l2cap_handle_connection_failed_for_addr(address, 0x16);
+                    l2cap_handle_connection_failed_for_addr(address, ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);
                 }
             }
             l2cap_run();    // try sending signaling packets first
@@ -3105,7 +3135,7 @@ static void l2cap_hci_event_handler(uint8_t packet_type, uint16_t cid, uint8_t *
 #ifdef L2CAP_USES_CHANNELS
         // handle disconnection complete events
         case HCI_EVENT_DISCONNECTION_COMPLETE:
-            handle = little_endian_read_16(packet, 3);
+            handle = hci_event_disconnection_complete_get_connection_handle(packet);
             l2cap_handle_disconnection_complete(handle);
             break;
 #endif
@@ -3124,9 +3154,10 @@ static void l2cap_hci_event_handler(uint8_t packet_type, uint16_t cid, uint8_t *
             break;
 
         case GAP_EVENT_SECURITY_LEVEL:
-            handle = little_endian_read_16(packet, 2);
-            security_level = (gap_security_level_t) packet[4];
-            l2cap_handle_security_level(handle, security_level);
+            handle = gap_event_security_level_get_handle(packet);
+            security_level = (gap_security_level_t) gap_event_security_level_get_security_level(packet);
+            status = gap_event_security_level_get_status(packet);
+            l2cap_handle_security_level(handle, security_level, status);
             break;
 #endif
         default:
@@ -3277,6 +3308,13 @@ static void l2cap_signaling_handle_unknown_option_type(l2cap_channel_t* channel,
     channelStateVarSetFlag(channel, L2CAP_CHANNEL_STATE_VAR_SEND_CONF_RSP_INVALID);
 }
 
+static bool l2cap_config_option_have_more_bytes(l2cap_channel_t * channel, uint16_t pos, uint16_t end_pos, uint16_t num_bytes){
+    if ((pos + num_bytes) <= end_pos) return true;
+    UNUSED(channel);
+    log_info("l2cap cid %u, malformed config option", channel->local_cid);
+    return false;
+}
+
 // @pre command len is valid, see check in l2cap_signaling_handler_channel
 static void l2cap_signaling_handle_configure_request(l2cap_channel_t *channel, uint8_t *command){
 
@@ -3296,11 +3334,13 @@ static void l2cap_signaling_handle_configure_request(l2cap_channel_t *channel, u
     uint16_t end_pos = 4 + little_endian_read_16(command, L2CAP_SIGNALING_COMMAND_LENGTH_OFFSET);
     uint16_t pos     = 8;
     while (pos < end_pos){
+        if (!l2cap_config_option_have_more_bytes(channel, pos, end_pos, 2u)) break;
         uint8_t option_hint = command[pos] >> 7;
         uint8_t option_type = command[pos] & 0x7f;
         // log_info("l2cap cid %u, hint %u, type %u", channel->local_cid, option_hint, option_type);
         pos++;
         uint8_t length = command[pos++];
+        if (!l2cap_config_option_have_more_bytes(channel, pos, end_pos, length)) break;
         // MTU { type(8): 1, len(8):2, MTU(16) }
         if ((option_type == L2CAP_CONFIG_OPTION_TYPE_MAX_TRANSMISSION_UNIT) && (length == 2)){
             channel->remote_mtu = little_endian_read_16(command, pos);
@@ -3392,7 +3432,7 @@ static void l2cap_signaling_handle_configure_request(l2cap_channel_t *channel, u
 
     if (channel->unknown_options_count > 0) {
         log_info("Unknown options: %u\n", channel->unknown_options_count);
-        log_info_hexdump(channel->unknown_options_list, channel->unknown_options_count * 2);
+        log_info_hexdump(channel->unknown_options_list, channel->unknown_options_count);
     }
 
 #ifdef ENABLE_L2CAP_ENHANCED_RETRANSMISSION_MODE
@@ -3415,11 +3455,13 @@ static void l2cap_signaling_handle_configure_response(l2cap_channel_t *channel, 
     uint16_t end_pos = 4 + little_endian_read_16(command, L2CAP_SIGNALING_COMMAND_LENGTH_OFFSET);
     uint16_t pos     = 10;
     while (pos < end_pos){
+        if (!l2cap_config_option_have_more_bytes(channel, pos, end_pos, 2u)) break;
         uint8_t option_hint = command[pos] >> 7;
         uint8_t option_type = command[pos] & 0x7f;
         // log_info("l2cap cid %u, hint %u, type %u", channel->local_cid, option_hint, option_type);
         pos++;
         uint8_t length = command[pos++];
+        if (!l2cap_config_option_have_more_bytes(channel, pos, end_pos, length)) break;
 
         // Retransmission and Flow Control Option
         if (option_type == L2CAP_CONFIG_OPTION_TYPE_RETRANSMISSION_AND_FLOW_CONTROL && length == 9){
@@ -3514,13 +3556,8 @@ static void l2cap_signaling_handler_channel(l2cap_channel_t *channel, uint8_t *c
                             // channel closed
                             channel->state = L2CAP_STATE_CLOSED;
                             // map l2cap connection response result to BTstack status enumeration
-                            l2cap_handle_channel_open_failed(channel, L2CAP_CONNECTION_RESPONSE_RESULT_SUCCESSFUL + result);
-                            
-                            // drop link key if security block
-                            if ((L2CAP_CONNECTION_RESPONSE_RESULT_SUCCESSFUL + result) == L2CAP_CONNECTION_RESPONSE_RESULT_REFUSED_SECURITY){
-                                gap_drop_link_key_for_bd_addr(channel->address);
-                            }
-                            
+                            l2cap_handle_channel_open_failed(channel, (L2CAP_CONNECTION_RESPONSE_RESULT_REFUSED_PSM - 2) + result);
+
                             // discard channel
                             btstack_linked_list_remove(&l2cap_channels, (btstack_linked_item_t *) channel);
                             l2cap_free_channel_entry(channel);
@@ -4955,6 +4992,7 @@ static void l2cap_acl_le_handler(hci_con_handle_t handle, uint8_t *packet, uint1
     switch (channel_id) {
 
         case L2CAP_CID_SIGNALING_LE: {
+            if (size < (COMPLETE_L2CAP_HEADER + 4u)) break;
             uint8_t sig_id = packet[COMPLETE_L2CAP_HEADER + 1];
             uint16_t len = little_endian_read_16(packet, COMPLETE_L2CAP_HEADER + 2);
             if ((COMPLETE_L2CAP_HEADER + 4u + len) > size) break;
@@ -5888,6 +5926,10 @@ uint8_t l2cap_le_disconnect(uint16_t local_cid){
 #endif
 
 #ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
+#ifdef ENABLE_L2CAP_ENHANCED_RETRANSMISSION_MODE
+static uint8_t l2cap_ertm_fuzz_storage[512];
+#endif
+
 static void fuzz_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
 }
 void l2cap_setup_test_channels_fuzz(void) {
@@ -5897,6 +5939,9 @@ void l2cap_setup_test_channels_fuzz(void) {
     // 0x41 1setup classic basic
     channel = l2cap_create_channel_entry(fuzz_packet_handler, L2CAP_CHANNEL_TYPE_CLASSIC, address,
         BD_ADDR_TYPE_ACL, 0x01, 100, LEVEL_4);
+#ifdef ENABLE_CLASSIC
+    channel->state = L2CAP_STATE_WILL_SEND_CREATE_CONNECTION;
+#endif
     btstack_linked_list_add_tail(&l2cap_channels, (btstack_linked_item_t *) channel);
 
     // 0x42 setup le cbm
@@ -5908,6 +5953,36 @@ void l2cap_setup_test_channels_fuzz(void) {
     channel = l2cap_create_channel_entry(fuzz_packet_handler, L2CAP_CHANNEL_TYPE_CHANNEL_ECBM,
         address, BD_ADDR_TYPE_LE_PUBLIC, 0x05, 100, LEVEL_4);
     btstack_linked_list_add_tail(&l2cap_channels, (btstack_linked_item_t *) channel);
+
+#ifdef ENABLE_L2CAP_ENHANCED_RETRANSMISSION_MODE
+    // 0x44 setup classic ERTM
+    memset(l2cap_ertm_fuzz_storage, 0, sizeof(l2cap_ertm_fuzz_storage));
+    l2cap_ertm_config_t ertm_config;
+    ertm_config.ertm_mandatory = 1;
+    ertm_config.max_transmit = 1;
+    ertm_config.retransmission_timeout_ms = 2000;
+    ertm_config.monitor_timeout_ms = 12000;
+    ertm_config.local_mtu = 100;
+    ertm_config.num_tx_buffers = 2;
+    ertm_config.num_rx_buffers = 2;
+    ertm_config.fcs_option = 0;
+
+    channel = l2cap_create_channel_entry(fuzz_packet_handler, L2CAP_CHANNEL_TYPE_CLASSIC, address,
+        BD_ADDR_TYPE_ACL, 0x07, ertm_config.local_mtu, LEVEL_4);
+    channel->state = L2CAP_STATE_WILL_SEND_CREATE_CONNECTION;
+    l2cap_ertm_configure_channel(channel, &ertm_config, l2cap_ertm_fuzz_storage, sizeof(l2cap_ertm_fuzz_storage));
+    channel->state = L2CAP_STATE_OPEN;
+    channel->con_handle = 0x0000;
+    channel->remote_cid = 0x0044;
+    channel->remote_mtu = 100;
+    channel->remote_mps = channel->local_mps;
+    channel->remote_tx_window_size = channel->num_tx_buffers;
+    channel->remote_max_transmit = channel->local_max_transmit;
+    channel->remote_retransmission_timeout_ms = channel->local_retransmission_timeout_ms;
+    channel->remote_monitor_timeout_ms = channel->local_monitor_timeout_ms;
+    channel->fcs_active = false;
+    btstack_linked_list_add_tail(&l2cap_channels, (btstack_linked_item_t *) channel);
+#endif
 }
 
 void l2cap_free_channels_fuzz(void){

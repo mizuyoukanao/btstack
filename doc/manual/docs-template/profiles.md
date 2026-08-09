@@ -147,23 +147,22 @@ PIN, see Listing [below](#lst:PinCodeRequest).
                 printf("Pin code request - using '0000'\n\r");
                 hci_event_pin_code_request_get_bd_addr(packet, bd_addr);
 
-                // baseband address, pin length, PIN: c-string
-                hci_send_cmd(&hci_pin_code_request_reply, &bd_addr, 4, "0000");
+                // baseband address, pin PIN: c-string
+                gap_pin_code_response(&bd_addr, "0000");
                 break;
            ...
         }
     }
 ~~~~
 
-The Bluetooth v2.1 specification introduces Secure Simple Pairing (SSP),
+The Bluetooth v2.1 specification introduced Secure Simple Pairing (SSP),
 which is a better approach as it both improves security and is better
 adapted to embedded systems. With SSP, the devices first exchange their
 IO Capabilities and then settle on one of several ways to verify that
 the pairing is legitimate. If the Bluetooth device supports SSP, BTstack
-enables it by default and even automatically accepts SSP pairing
-requests. Depending on the product in which BTstack is used, this may
-not be desired and should be replaced with code to interact with the
-user.
+enables it by default. As SSP was introduced in Bluetooth v2.1, there
+should be no reason to accept PIN-based pairing. The examples automatically
+reject a PIN request with `gap_pin_code_negative()`.
 
 Regardless of the authentication mechanism (PIN/SSP), on success, both
 devices will generate a link key. The link key can be stored either in
@@ -690,6 +689,32 @@ For more details on the available GATT queries, please consult
 [GATT Client API](#sec:gattClientAPIAppendix).
 
 
+#### GATT Client Caching
+
+When accessing a remote GATT Server, one needs to send multiple GATT queries to find all Services and Characteristics before being able to access them. If you only access a single service or two, this is fast enough and usually not noticeable. On the other end, a device implementing LE Audio Unicast Gateway needs to query and connect to multiple services, e.g. CSIS, PACS, ASCS, MCS, VCS. Depending on the used connection parameters and the responsiveness of the remote device, this can take quite long. We measured up to a whole minute connecting to an LE Audio Headset.
+ 
+To reduce this time, GATT Client Caching can be used. The general idea is that the remote GATT database usually does not change. Instead of repeating the GATT queries on every connect, it's much faster to store the results locally. However, we need to make sure that we avoid the case that the GATT database acutally changes and we use incorrect ATT Attribute Handles. For this, devices can provide the GATT Database Hash Characteristic since Bluetooth Core Spec v5.1. The Database Hash is calculated over the structure, not the values, of the complete GATT Database. If the Database Hash matches the one from the last connect, we can be sure that the ATT Attribute Handles haven't changed and all services are still there. 
+ 
+In BTstack, you can enable tracking of this GATT Database Hash by enabling `ENABLE_GATT_CLIENT_CACHING` in btstack_config.h. The GATT Client will automatically cache and track changes to the Database Hash and also register for Service Changed notifications. In both cases, a `GATTSERVICE_SUBEVENT_GATT_SERVICE_CHANGED` or a `GATTSERVICE_SUBEVENT_GATT_DATABASE_HASH` will be emitted.
+ 
+In addition, the GATT Service Client will automatically make use of these mechanisms to cache information about the Characteristics required by it's clients without changes to your existing code.
+  
+For this caching to work, a few conditions need to be true:
+ 
+- `ENABLE_GATT_CLIENT_CACHING` is defined.
+
+- Your application supports bonding.
+
+- Your application instructs the GATT Client to use an encrypted connection by calling `gatt_client_set_required_security_level` with a level > 0.
+
+- Your applications usually connects to remote GATT Services via the GATT Service Client in the same order. The GATT Service Client will work correctly even if the order changes, but it will need to repeat the query to refresh the cached data.
+
+Please note: if the remote database changes while a GATT Service Client is connected to it, it will emit a `GATTSERVICE_SUBEVENT_CLIENT_DISCONNECTED` event with status set to `ERROR_CODE_UNSPECIFIED_ERROR` and consider the connection as closed to avoid sending or receiving incorrect data. If required, the application can then restart their logic and request the GATT Service Client to reconnect to the remote service again.
+ 
+In addition to the GATT Service Client requests that are cached, the tracking of the remote Database Hash allows your application to cache data on a higher level if data is unlikely to change. For example, an LE Audio Unicast Gateway needs to use the Coordinated Set Identification Service (CSIS) to figure out if the connected device is part of a set of devices. It also needs to use the Published Audio Capabilities Service (PACS) to learn what audio codecs are supported in detail. In both cases, the application can cache the values assuming that they don't change during the lifetime of a remote device. 
+
+To make use of this, your application can register itself with the GATT Client via `gatt_client_add_service_changed_handler(..)` to get `GATTSERVICE_SUBEVENT_GATT_DATABASE_HASH` events which contains both the Database Hash as well as a local 16 bit version. In addition, you can use the LE Device Index you can get from the Security Manage with `sm_le_device_index(..)` to construct a unique tag for use with the BTstack's TLV. To invalidate the cached data, you need to respond to `GAP_SUBEVENT_BONDING_DELETED` event received by registering for HCI events via `hci_add_event_handler(..)`.
+
 
 ### GATT Server {#sec:GATTServerProfiles}
 
@@ -760,7 +785,9 @@ WRITE_AUTHENTICATED     | Write operations require Authentication
 ENCRYPTION_KEY_SIZE_X   | Require encryption size >= X, with W in [7..16]
 
 For example, Volume State Characteristic (Voice Control Service) requires:
+
 - Mandatory Properties: Read, Notify
+
 - Security Permissions: Encryption Required
 
 In addition, its read is handled by application. We can model this Characteristic as follows:
@@ -781,6 +808,120 @@ compiler creates a list of defines in the generated \*.h file.
 Similar to other protocols, it might be not possible to send any time.
 To send a Notification, you can call *att_server_request_to_send_notification*
 to request a callback, when yuo can send the Notification.
+
+#### GATT over Classic (BR/EDR)
+
+BTstack also supports providing and accessing GATT over Classic Bluetooth when `ENABLE_GATT_OVER_CLASSIC` is enabled at compile time.
+
+From the BTstack side, GATT over Classic reuses the same ATT database, ATT server, and GATT client APIs that are used for LE. The main difference is the transport:
+
+- for LE, ATT uses the fixed LE ATT channel
+- for Classic, ATT is exposed as a Classic L2CAP service and published via SDP
+
+This means that a single application can provide the same GATT database over LE and over BR/EDR at the same time.
+
+The following examples demonstrate this:
+
+- `example/gatt_counter.c`
+- `example/gatt_streamer_server.c`
+- `example/spp_and_gatt_counter.c`
+- `example/spp_and_gatt_streamer.c`
+
+The first two are GATT server examples that optionally expose the same GATT database over Classic when compiled with `ENABLE_GATT_OVER_CLASSIC`. 
+The latter two combine Classic SPP with a GATT server in the same application.
+
+##### Server Setup
+
+To provide GATT over Classic, the application still creates its GATT database in the normal BTstack way:
+
+1. Define the database in a `.gatt` file.
+2. Compile it into `profile_data`.
+3. Call `att_server_init(profile_data, ...)`.
+
+With `ENABLE_GATT_OVER_CLASSIC`, `att_server_init()` additionally registers the Classic ATT L2CAP service internally. 
+
+The application does still need to publish the Generic Attribute service via SDP so that a remote Classic GATT client
+can discover the ATT PSM. BTstack provides `gatt_create_sdp_record()` for this:
+
+    static uint8_t gatt_service_buffer[70];
+
+    static void gatt_over_classic_setup(void){
+        sdp_init();
+        memset(gatt_service_buffer, 0, sizeof(gatt_service_buffer));
+        gatt_create_sdp_record(gatt_service_buffer,
+                               sdp_create_service_record_handle(),
+                               ATT_SERVICE_GATT_SERVICE_START_HANDLE,
+                               ATT_SERVICE_GATT_SERVICE_END_HANDLE);
+        btstack_assert(de_get_len(gatt_service_buffer) <= sizeof(gatt_service_buffer));
+        sdp_register_service(gatt_service_buffer);
+    }
+
+This is the essential Classic-specific step shown in `gatt_counter.c` and `spp_and_gatt_streamer.c`.
+
+##### Classic GAP Setup
+
+To make the Classic GATT server reachable, the device also needs normal Classic GAP setup, for example:
+
+    gap_set_local_name("GATT Counter BR/EDR 00:00:00:00:00:00");
+    gap_ssp_set_io_capability(SSP_IO_CAPABILITY_DISPLAY_YES_NO);
+    gap_discoverable_control(1);
+
+This is separate from LE advertising:
+
+- Classic clients find the device via inquiry and SDP
+- LE clients find the device via advertisements
+
+Accordingly, the dual-mode examples keep both mechanisms active. In `gatt_counter.c` and `gatt_streamer_server.c`,
+the LE advertisement flags are adjusted when `ENABLE_GATT_OVER_CLASSIC` is enabled so that the device is presented as 
+BR/EDR-capable dual-mode instead of LE-only.
+
+##### Same ATT Callbacks for LE and Classic
+
+From the application perspective, the GATT database and ATT callbacks are shared across both transports. The same:
+
+- `att_read_callback`
+- `att_write_callback`
+- `att_server_register_packet_handler(...)`
+- `att_server_notify(...)`
+
+work for LE and Classic connections alike.
+
+This is the main BTstack design point for GATT over Classic: the application logic stays at ATT/GATT level, while BTstack binds it either to LE ATT or to Classic L2CAP ATT.
+
+For example, `gatt_counter.c` uses one `att_write_callback` and one `ATT_EVENT_CAN_SEND_NOW` handler, and the same logic can serve either transport.
+
+##### Security
+
+Classic GATT uses Classic pairing and link security, not the LE Security Manager transport.
+
+In practice this means:
+
+- Classic-side security is configured with GAP APIs such as `gap_set_security_level()` and `gap_ssp_set_io_capability()`
+- LE-side security is configured with `sm_init()`, `sm_set_io_capabilities()`, and `sm_set_authentication_requirements()`
+
+In dual-mode examples, both may appear in the same file because the application supports both transports at once.
+For example, `gatt_counter.c` sets up LE Security Manager handling and also configures Classic SSP when `ENABLE_GATT_OVER_CLASSIC` is enabled.
+
+##### Client Side
+
+BTstack also provides a Classic GATT client entry point:
+
+    uint8_t gatt_client_classic_connect(btstack_packet_handler_t callback, bd_addr_t addr);
+
+Internally, BTstack performs an SDP query for the remote Generic Attribute service, extracts the ATT L2CAP PSM, 
+and then opens the Classic ATT bearer. After the connection is up, the normal GATT client procedures are used.
+
+At the moment, the existing examples in `example/` focus on the server side and on dual-mode server combinations. 
+There is currently no dedicated standalone example for `gatt_client_classic_connect()`.
+
+##### Which Example to Start From
+
+Use these examples depending on the product shape:
+
+- `gatt_counter.c` if you want the smallest GATT server setup and optionally expose it over Classic as well.
+- `gatt_streamer_server.c` if you want a higher-throughput server example and multiple concurrent clients.
+- `spp_and_gatt_counter.c` if your device should expose a traditional Classic SPP service and a GATT service in one firmware image.
+- `spp_and_gatt_streamer.c` if you want the combined dual-mode high-throughput example.
 
 #### Deferred Handling of ATT Read / Write Requests
 

@@ -54,6 +54,11 @@ extern "C" {
 #include "classic/btstack_link_key_db.h"
 #endif
 
+// LC3 Offloading
+#if defined(ENABLE_LC3_OFFLOAD_AIROC) || defined(ENABLE_LC3_OFFLOAD_REALTEK)
+#define ENABLE_LE_AUDIO_CODEC_OFFLOAD
+#endif
+
 // BIG has up to 2 BIS (stereo)
 #ifndef MAX_NR_BIS
 #define MAX_NR_BIS 2
@@ -326,6 +331,20 @@ typedef struct {
     bool can_send_now_requested;
 } le_audio_cig_t;
 
+// LC3 Offload Configuration = Codec on Controller
+#define LE_AUDIO_OFFLOAD_CONFIG_LEN 20
+typedef struct {
+    uint16_t delay_us;
+    uint8_t  data_path_id;
+
+    hci_audio_coding_format_t coding_format;
+    uint16_t company_id;
+    uint16_t vendor_specific_codec_id;
+
+    uint8_t  config_len;
+    uint8_t  config_data[LE_AUDIO_OFFLOAD_CONFIG_LEN];
+} le_audio_offload_config_t;
+
 typedef enum {
     GAP_PRIVACY_CLIENT_STATE_IDLE,
     GAP_PRIVACY_CLIENT_STATE_PENDING,
@@ -528,6 +547,7 @@ bool gap_secure_connections_active(void);
 
 /**
  * @brief If set, BTstack will confirm a numeric comparison and enter '000000' if requested.
+ * @note Default: auto_accept disabled
  */
 void gap_ssp_set_auto_accept(int auto_accept);
 
@@ -925,6 +945,17 @@ uint8_t gap_cis_create(uint8_t cig_id, hci_con_handle_t cis_con_handles [], hci_
  */
 uint8_t gap_cis_accept(hci_con_handle_t cis_con_handle);
 
+#ifdef ENABLE_LE_AUDIO_CODEC_OFFLOAD
+/**
+ * @brief Set codec configuration send to Controller for LC3 Offloading
+ * @param cis_handle
+ * @param data_direction
+ * @param offload_config
+ */
+uint8_t gap_cis_set_codec_configuration(hci_con_handle_t cis_handle, uint8_t data_direction,
+                                        const le_audio_offload_config_t* offload_config);
+#endif
+
 /**
  * @brief Reject Connected Isochronous Stream (CIS)
  * @param cis_con_handle
@@ -1013,6 +1044,40 @@ int gap_connection_parameter_range_included(le_connection_parameter_range_t * ex
 uint8_t gap_request_connection_subrating(hci_con_handle_t con_handle, uint16_t subrate_min, uint16_t subrate_max,
                                      uint16_t max_latency, uint16_t continuation_number, uint16_t supervision_timeout);
 
+#ifdef ENABLE_LE_SHORTER_CONNECTION_INTERVALS
+/**
+ * @brief Request a connection rate update for a given LE connection
+ * @param con_handle
+ * @param connection_interval_min_us (unit: us)
+ * @param connection_interval_max_us (unit: us)
+ * @param subrate_min
+ * @param subrate_max
+ * @param max_latency (in units of subrated connection events)
+ * @param continuation_number (Minimum number of underlying connection events to remain active after a packet containing a Link Layer PDU with a non-zero Length field is sent or received)
+ * @param supervision_timeout (unit: 10ms) range: 10..3200 (100 ms to 32 s)
+ * @param min_ce_length (unit: 0.625 ms)
+ * @param max_ce_length (unit: 0.625 ms)
+ * @return status
+ */
+uint8_t gap_request_connection_rate_update(hci_con_handle_t con_handle, uint16_t connection_interval_min_us,
+                                           uint16_t connection_interval_max_us, uint16_t subrate_min,
+                                           uint16_t subrate_max, uint16_t max_latency,
+                                           uint16_t continuation_number, uint16_t supervision_timeout,
+                                           uint16_t min_ce_length, uint16_t max_ce_length);
+
+/**
+ * @brief Request a frame space update for a given LE connection
+ * @param con_handle
+ * @param frame_space_min_us (unit: us)
+ * @param frame_space_max_us (unit: us)
+ * @param phys bitmask: 1 = LE 1M PHY, 2 = LE 2M PHY, 4 = LE Coded PHY
+ * @param spacing_types bitmask: 1 = T_IFS_ACL_CP, 2 = T_IFS_ACL_PC, 4 = T_MCES, 8 = T_IFS_CIS, 16 = T_MSS_CIS
+ * @return status
+ */
+uint8_t gap_request_frame_space_update(hci_con_handle_t con_handle, uint16_t frame_space_min_us,
+                                 uint16_t frame_space_max_us, uint8_t phys, uint16_t spacing_types);
+#endif
+
 /**
  * @brief Set max number of connections in LE Peripheral role (if Bluetooth Controller supports it)
  * @note: default: 1
@@ -1097,6 +1162,17 @@ uint8_t gap_auto_connection_stop_all(void);
  * @return status
  */
 uint8_t gap_le_set_phy(hci_con_handle_t con_handle, uint8_t all_phys, uint8_t tx_phys, uint8_t rx_phys, uint16_t phy_options);
+
+#ifdef ENABLE_LE_DATA_LENGTH_EXTENSION
+/**
+ * @brief Set LE Data Length
+ * @param con_handle
+ * @param tx_octets
+ * @param tx_time in us
+ * @return status
+ */
+uint8_t gap_le_set_data_length(hci_con_handle_t con_handle, uint8_t tx_octets, uint16_t tx_time);
+#endif
 
 /**
  * @brief Get connection interval

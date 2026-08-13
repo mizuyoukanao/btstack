@@ -176,6 +176,8 @@ typedef struct {
     uint8_t *fw_cache1;
     int      fw_len1;
     uint8_t chip_type;
+    // 0 means the default Realtek vendor ID (0x0bda).
+    uint16_t vendor_id;
 } patch_info_usb;
 
 static const patch_info_usb fw_patch_table_usb[] = {
@@ -295,6 +297,8 @@ static const patch_info_usb fw_patch_table_usb[] = {
     {0xc03f, 0x8822, "mp_rtl8822cu_fw", "rtl8822cu_fw", "rtl8822cu_config", NULL, 0, RTL8822CU}, /* RTL8822CE-VS */
 
     {0x8771, 0x8761, "mp_rtl8761b_fw", "rtl8761bu_fw", "rtl8761bu_config", NULL, 0, RTL8761BU}, /* RTL8761BU only */
+    {0x0604, 0x8761, "mp_rtl8761b_fw", "rtl8761bu_fw", "rtl8761bu_config", NULL, 0, RTL8761BU, 0x2357}, /* TP-Link UB500 */
+    {0x0607, 0x8761, "mp_rtl8761b_fw", "rtl8761bu_fw", "rtl8761bu_config", NULL, 0, RTL8761BU, 0x2357}, /* TP-Link UB500 */
     {0xa725, 0x8761, "mp_rtl8761b_fw", "rtl8725au_fw", "rtl8725au_config", NULL, 0, RTL8761BU}, /* RTL8725AU */
     {0xa72A, 0x8761, "mp_rtl8761b_fw", "rtl8725au_fw", "rtl8725au_config", NULL, 0, RTL8761BU}, /* RTL8725AU BT only */
 
@@ -357,7 +361,7 @@ static const patch_info_usb fw_patch_table_usb[] = {
     {0xb851, 0x8851, "mp_rtl8851bu_fw", "rtl8851bu_fw", "rtl8851bu_config", NULL, 0, RTL8851BU}, /* RTL8851BU */
 
 /* NOTE: must append patch entries above the null entry */
-    {0, 0, NULL, NULL, NULL, NULL, 0, 0}
+    {0, 0, NULL, NULL, NULL, NULL, 0, 0, 0}
 };
 
 // Patch Info UART
@@ -1400,7 +1404,7 @@ uint16_t btstack_chipset_realtek_get_num_usb_controllers(void){
 
 void btstack_chipset_realtek_get_vendor_product_id(uint16_t index, uint16_t * out_vendor_id, uint16_t * out_product_id){
     btstack_assert(index < ((sizeof(fw_patch_table_usb) / sizeof(patch_info_usb)) - 1));
-    *out_vendor_id = 0xbda;
+    *out_vendor_id = fw_patch_table_usb[index].vendor_id ? fw_patch_table_usb[index].vendor_id : 0xbda;
     *out_product_id = fw_patch_table_usb[index].prod_id;
 }
 

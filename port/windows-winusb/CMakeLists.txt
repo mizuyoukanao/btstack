@@ -49,6 +49,7 @@ file(GLOB SOURCES_UECC      "../../3rd-party/micro-ecc/uECC.c")
 file(GLOB SOURCES_HXCMOD    "../../3rd-party/hxcmod-player/*.c"  "../../3rd-party/hxcmod-player/mods/*.c")
 file(GLOB SOURCES_MD5       "../../3rd-party/md5/md5.c")
 file(GLOB SOURCES_RIJNDAEL  "../../3rd-party/rijndael/rijndael.c")
+file(GLOB SOURCES_REALTEK  "../../chipset/realtek/*.c")
 file(GLOB SOURCES_WINDOWS   "../../platform/windows/*.c")
 file(GLOB SOURCES_ZEPHYR    "../../chipset/zephyr/*.c")
 file(GLOB SOURCES_LC3_GOOGLE "../../3rd-party/lc3-google/src/*.c")
@@ -67,6 +68,7 @@ set(SOURCES
  ${SOURCES_MD5}
  ${SOURCES_PORT}
  ${SOURCES_RIJNDAEL}
+ ${SOURCES_REALTEK}
  ${SOURCES_SRC}
  ${SOURCES_UECC}
  ${SOURCES_WINDOWS}

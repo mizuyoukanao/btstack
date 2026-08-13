@@ -113,8 +113,8 @@ static void resolve_writable_path(const char * filename, char * out, uint16_t ou
 
 #define USB_VENDOR_ID_REALTEK 0x0bda
 
-// Realtek Controllers are also sold under OEM Vendor IDs. The firmware is selected by
-// Product ID, so treat any device whose Product ID is in the Realtek patch table as Realtek.
+// Realtek Controllers are also sold under OEM Vendor IDs. Match the VID/PID pair from
+// the Realtek patch table so that an OEM device uses the corresponding firmware entry.
 static bool is_realtek_controller(uint16_t vendor_id, uint16_t product_id){
     if (vendor_id == USB_VENDOR_ID_REALTEK) return true;
     uint16_t i;
@@ -123,7 +123,7 @@ static bool is_realtek_controller(uint16_t vendor_id, uint16_t product_id){
         uint16_t known_vendor_id;
         uint16_t known_product_id;
         btstack_chipset_realtek_get_vendor_product_id(i, &known_vendor_id, &known_product_id);
-        if (known_product_id == product_id) return true;
+        if ((known_vendor_id == vendor_id) && (known_product_id == product_id)) return true;
     }
     return false;
 }
